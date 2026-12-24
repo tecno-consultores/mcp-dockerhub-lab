@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "02-nominal-sre-ro-oci-sarif",
+  "target": "mcp-dockerhub-rest",
+  "mode": "nominal",
+  "expected_status": "PASS",
+  "assertions": [
+    "inmemory_transport_19_tools_4_resources_4_prompts",
+    "oci_multi_arch_index_digest_labels_referrers_and_ratelimit",
+    "ops11x_digest_and_n_minus_1_rollback_verified",
+    "hub_sec_001_016_deterministic_no_hardcoded_pass",
+    "sarif_210_0600_and_sha256_zero_secret_leaks"
+  ]
+}

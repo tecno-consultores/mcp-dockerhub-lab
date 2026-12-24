@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "06-streamable-http-rbac-sec17-audit",
+  "target": "mcp-dockerhub-rest",
+  "mode": "adversarial-http",
+  "expected_status": "PASS",
+  "assertions": [
+    "unauthenticated_401_host_403_content_type_415_body_413",
+    "rbac_0600_scope_enforcement_and_six_owasp_oshp_headers",
+    "authenticated_healthz_and_prometheus_metrics",
+    "sec17_prompt_injection_and_unicode_sanitized",
+    "sec06_ndjson_0600_audit_log_zero_secret_leaks"
+  ]
+}

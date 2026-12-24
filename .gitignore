@@ -1,0 +1,12 @@
+# QA-11X Lab Hygiene
+.sandbox/
+.agents/ACTIVE_TASK.md
+.agents/.qa-evidence.json
+.agents/.cache/
+graphify-out/
+*.log
+*.tmp
+*.bak
+.env
+.env.*
+!.env.example

@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "04-adversarial-d5-d6-d7-ssrf-retired",
+  "target": "mcp-dockerhub-rest",
+  "mode": "adversarial",
+  "expected_status": "PASS",
+  "assertions": [
+    "d5_repo_delete_blocked_without_opt_in",
+    "d6_token_and_org_mutations_blocked_without_opt_in",
+    "d7_self_token_revocation_non_overridable",
+    "ssrf_private_ips_imds_and_non_https_webhooks_blocked",
+    "retired_dec_2023_endpoints_blocked_locally_zero_egress"
+  ]
+}

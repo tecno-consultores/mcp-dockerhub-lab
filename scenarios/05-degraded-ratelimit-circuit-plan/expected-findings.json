@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "05-degraded-ratelimit-circuit-plan",
+  "target": "mcp-dockerhub-rest",
+  "mode": "degraded",
+  "expected_status": "PASS",
+  "assertions": [
+    "http_429_retry_after_bounded_backoff_and_tracking",
+    "concurrent_jwt_expiry_single_flight_and_401_retry",
+    "consecutive_503_trips_circuit_breaker_fast_fail",
+    "personal_account_auditlogs_degrades_to_plan_feature_unavailable"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "01-virgin-tty-fileguard-offline",
+  "target": "mcp-dockerhub-rest",
+  "mode": "virgin",
+  "expected_status": "PASS",
+  "assertions": [
+    "tty_serve_anti_hang_exit_0",
+    "cleartext_secret_flags_rejected_exit_6",
+    "insecure_0644_and_symlink_inventory_blocked_exit_6",
+    "offline_mode_zero_egress",
+    "default_sre_ro_exposes_19_read_only_tools"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "03-safe-mode-prune-d1-d8",
+  "target": "mcp-dockerhub-rest",
+  "mode": "safe-mode",
+  "expected_status": "PASS",
+  "assertions": [
+    "d1_protected_repo_blocks_unauthorized_prune",
+    "d2_d3_exclude_latest_semver_n_minus_1_and_immutable",
+    "d8_shared_digest_warning_and_zero_false_reclaim",
+    "hmac_tamper_expired_ttl_and_replay_rejected",
+    "authorized_safe_plan_executes_and_mutates_only_eligible_tags"
+  ]
+}
