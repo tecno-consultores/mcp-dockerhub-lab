@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # SPDX-License-Identifier: MIT
 # Shared path containment and anti-symlink guard for QA-11X Ground-Truth Lab sandboxes.
 

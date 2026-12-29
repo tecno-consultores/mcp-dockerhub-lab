@@ -1,10 +1,23 @@
 {
-  "schema_version": "1.0",
-  "standard": "QA-11X v3.24",
+  "schemaVersion": 3,
   "tier": "enterprise",
+  "tierConfirmedByUser": true,
+  "lang": "en",
+  "stacks": ["bash-scripts"],
+  "requireFeatureSpecs": false,
+  "governanceDocs": {
+    "CHANGELOG.md": "enabled",
+    "ROADMAP.md": "enabled",
+    "TESTING.md": "enabled",
+    "SECURITY.md": "enabled",
+    ".github/CODEOWNERS": "enabled",
+    "docs/adr/0001-record-architecture-decisions.md": "enabled",
+    "architecture/mcp-dockerhub-lab.calm.json": "enabled"
+  },
+  "ruleZeroEphemeralDocker": true,
+  "roadmapPolicy": "living",
   "role": "ground-truth-lab",
   "target_repo": "../mcp-dockerhub-rest",
-  "docker_only": true,
   "max_concurrent_containers": 1,
   "zero_footprint": true
 }

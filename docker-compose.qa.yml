@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tecno Consultores
+# QA-11X Enterprise Rule Zero ephemeral Docker QA services (serialized, non-root, offline).
+
+services:
+  bash-qa:
+    image: sinfallas/base-bash-qa@sha256:9aa9aff39303b33268917378585f1706cfec079a02aaabc6bf29c8df2cd5059d
+    hostname: mcp_dockerhub_lab_bash_qa
+    pull_policy: if_not_present
+    mem_limit: '${QA_MEM_LIMIT:-2g}'
+    restart: 'no'
+    cpus: '${QA_CPU_LIMIT:-2.0}'
+    pids_limit: 256
+    network_mode: none
+    user: '${QA_UID:-1000}:${QA_GID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: '${TZ:-UTC}'
+      HOME: /tmp
+      NO_COLOR: '1'
+      TERM: dumb
+      QA_MAX_CONCURRENT_CONTAINERS: '1'
+    volumes:
+      - .:/app:ro
+    working_dir: /app
+    command: ['bats', 'test/']
+
+  node-qa:
+    image: sinfallas/base-node-ionic:26@sha256:6f47c02a88b79e8123ee461b2098fedc553ab253df81e13f9bb9a21e5a6b2a77
+    hostname: mcp_dockerhub_lab_node_qa
+    pull_policy: if_not_present
+    mem_limit: '${QA_MEM_LIMIT:-2g}'
+    restart: 'no'
+    cpus: '${QA_CPU_LIMIT:-2.0}'
+    pids_limit: 256
+    network_mode: none
+    user: '${QA_UID:-1000}:${QA_GID:-1000}'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      TZ: '${TZ:-UTC}'
+      HOME: /tmp
+      NO_COLOR: '1'
+      TERM: dumb
+      QA_MAX_CONCURRENT_CONTAINERS: '1'
+    volumes:
+      - .:/app:ro
+    working_dir: /app
+    command: ['node', '--check', 'harness/verify-lab.mjs']

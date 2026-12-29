@@ -1,0 +1,4 @@
+# Default code owners for mcp-dockerhub-lab
+* @tecno-consultores
+/.agents/ @tecno-consultores
+/.github/ @tecno-consultores
