@@ -11,6 +11,12 @@ if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
   exit 1
 fi
 
+QA_MAX_CONCURRENT_CONTAINERS="${QA_MAX_CONCURRENT_CONTAINERS:-1}"
+if [ "${QA_MAX_CONCURRENT_CONTAINERS}" != "1" ]; then
+  echo "ERROR: Rule Zero requires QA_MAX_CONCURRENT_CONTAINERS=1." >&2
+  exit 2
+fi
+
 if [ "$#" -gt 1 ]; then
   echo "ERROR: Unknown flag: $2" >&2
   exit 2
@@ -20,7 +26,7 @@ case "${1:-}" in
   "") ;;
   -h | --help)
     echo "Usage: ./scripts/verificar-secretos.sh [--help]"
-    echo "Scans tracked lab files for accidental plaintext credentials or private keys."
+    echo "Scans tracked lab files for accidental plaintext credentials, secret symlinks, or private keys."
     exit 0
     ;;
   *)
@@ -45,7 +51,11 @@ if command -v git >/dev/null 2>&1 && git -C "${REPO_ROOT}" rev-parse --is-inside
         exit 1
         ;;
     esac
-  done < <(git -C "${REPO_ROOT}" ls-files '.env*' '**/.env*' 'accounts.yaml' 'accounts.yml' 'accounts.json' 'rbac.yaml' 'rbac.yml' 'rbac.json' '*.pem' '*.key')
+  done < <(git -C "${REPO_ROOT}" ls-files \
+    '.env*' '**/.env*' \
+    'accounts.yaml' '**/accounts.yaml' 'accounts.yml' '**/accounts.yml' 'accounts.json' '**/accounts.json' \
+    'rbac.yaml' '**/rbac.yaml' 'rbac.yml' '**/rbac.yml' 'rbac.json' '**/rbac.json' \
+    '*.pem' '**/*.pem' '*.key' '**/*.key')
 fi
 
 while IFS= read -r -d '' local_secret; do
@@ -53,26 +63,31 @@ while IFS= read -r -d '' local_secret; do
   case "${base_name}" in
     *.example | *.template | *.sample) continue ;;
   esac
-  mode_oct="$(stat -c '%a' "${local_secret}" 2>/dev/null || stat -f '%Lp' "${local_secret}" 2>/dev/null || echo "")"
-  if [ -n "${mode_oct}" ] && [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
+  if [ -L "${local_secret}" ]; then
+    echo "ERROR: Local secret symlink '${local_secret}' is forbidden (SEC-01)." >&2
+    exit 1
+  fi
+  mode_oct="$(stat -c '%a' "${local_secret}" 2>/dev/null || stat -f '%Lp' "${local_secret}" 2>/dev/null || echo '777')"
+  if ! [[ "${mode_oct}" =~ ^[0-7]{3,4}$ ]] || [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
     echo "ERROR: Local secret file '${local_secret}' has unsafe permissions ${mode_oct}; chmod 0600 required (SEC-01)." >&2
     exit 1
   fi
-done < <(find "${REPO_ROOT}" -maxdepth 3 \
-  \( -name '.env' -o -name '.env.*' -o -name 'accounts.yaml' -o -name 'accounts.yml' -o -name 'accounts.json' -o -name 'rbac.yaml' -o -name 'rbac.yml' -o -name 'rbac.json' \) \
-  -type f -not -path '*/.git/*' -not -path '*/.agents/*' -not -path '*/test/*' -print0 2>/dev/null)
+done < <(find "${REPO_ROOT}" -maxdepth 4 \
+  \( -name '.env' -o -name '.env.*' -o -name 'accounts.yaml' -o -name 'accounts.yml' -o -name 'accounts.json' -o -name 'rbac.yaml' -o -name 'rbac.yml' -o -name 'rbac.json' -o -name '*.pem' -o -name '*.key' \) \
+  \( -type f -o -type l \) -not -path '*/.git/*' -not -path '*/.agents/*' -not -path '*/test/*' -print0 2>/dev/null)
 
-if [ "${MCP_DOCKERHUB_SKIP_TRIVY:-false}" = "true" ]; then
-  echo "PASS [QA-11X] Local git/permission secret checks clean (Trivy skipped by test override)."
-  exit 0
-fi
-
-docker run --rm --restart=no --network none \
+docker run --rm --restart=no --init --network none \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+  --cpus="${QA_CPU_LIMIT:-2.0}" \
+  --memory="${QA_MEM_LIMIT:-2g}" \
+  --pids-limit="${QA_PIDS_LIMIT:-256}" \
   --security-opt=no-new-privileges:true --cap-drop=ALL \
   -u "${QA_UID}:${QA_GID}" \
   -e HOME=/tmp \
   -v "${REPO_ROOT}:/app:ro" -w /app \
   "${TRIVY_IMAGE}" fs --scanners secret --severity HIGH,CRITICAL --exit-code 1 \
+  --cache-dir /tmp/trivy-cache \
   --skip-files .env,.env.local \
   --skip-dirs .git,.sandbox,.agents/.cache,.agents/artifacts,reports,coverage_report \
   /app

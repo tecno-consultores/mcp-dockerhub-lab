@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h | --help)
       echo "Usage: ./scripts/limpieza.sh [--include-reports]"
-      echo "Default (L1): removes temporary *.tmp/*.bak/.sandbox caches while preserving reports/."
+      echo "Default (L1): removes temporary *.tmp/*.bak/.sandbox/.agents/tmp caches while preserving reports/."
       exit 0
       ;;
     *)
@@ -34,7 +34,15 @@ done
 SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${MCP_DOCKERHUB_LAB_ROOT:-$(cd -P "${SCRIPT_DIR}/.." && pwd)}"
 
-rm -rf -- "${REPO_ROOT}/.sandbox" "${REPO_ROOT}"/*.tmp "${REPO_ROOT}"/*.bak
+if [ -z "${REPO_ROOT}" ] || [[ "${REPO_ROOT}" != /* ]] || [[ "${REPO_ROOT}" == *".."* ]] || [ "${REPO_ROOT}" = "/" ] || [ "${REPO_ROOT}" = "/tmp" ] || [ "${REPO_ROOT}" = "${HOME:-}" ] || [ -L "${REPO_ROOT}" ] || [ ! -d "${REPO_ROOT}" ]; then
+  echo "ERROR: Refusing unsafe MCP_DOCKERHUB_LAB_ROOT: '${REPO_ROOT}'" >&2
+  exit 2
+fi
+
+rm -rf -- "${REPO_ROOT}/.sandbox" "${REPO_ROOT}/.agents/tmp"
+find "${REPO_ROOT}" -maxdepth 4 \( -name '*.tmp' -o -name '*.bak' \) \
+  -not -path '*/.git/*' -not -path '*/.agents/artifacts/*' -type f -delete 2>/dev/null || true
+
 if [ "${INCLUDE_REPORTS}" = true ]; then
   rm -rf -- "${REPO_ROOT}/coverage_report" "${REPO_ROOT}/reports"
 fi

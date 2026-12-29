@@ -3,9 +3,9 @@
 # Safely purges the disposable Ground-Truth Lab sandbox directory.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LAB_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-LAB_NAME="$(basename "${LAB_ROOT}")"
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LAB_ROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
+LAB_NAME="mcp-dockerhub-lab"
 DEST="/tmp/${LAB_NAME}-sandbox"
 
 while [ "$#" -gt 0 ]; do

@@ -185,9 +185,35 @@ async function runScenario01Virgin(track) {
   assert.equal(fetchCalled, false);
   track.pass('offline_mode_zero_egress');
 
-  // 5. Default sre-ro profile exposes exact 19 read-only tools
+  // 5. Default sre-ro profile exposes exact 19 read-only tools with readOnlyHint=true, destructiveHint=false
+  const { Client } = await loadSdk('client/index.js');
+  const { InMemoryTransport } = await loadSdk('inMemory.js');
   const created = createDockerHubMcpServer({ runtime: offlineRuntime });
   assert.equal(created.registeredToolNames.length, 19);
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'lab-virgin-client', version: '1.2.0' });
+  try {
+    await created.server.connect(st);
+    await client.connect(ct);
+    const listed = await client.listTools();
+    assert.equal(listed.tools.length, 19);
+    for (const tool of listed.tools) {
+      assert.equal(
+        tool.annotations?.readOnlyHint,
+        true,
+        `sre-ro tool ${tool.name} must declare readOnlyHint=true`
+      );
+      assert.equal(
+        tool.annotations?.destructiveHint,
+        false,
+        `sre-ro tool ${tool.name} must declare destructiveHint=false`
+      );
+    }
+  } finally {
+    await client.close();
+    await ct.close();
+    await st.close();
+  }
   track.pass('default_sre_ro_exposes_19_read_only_tools');
 }
 
@@ -301,9 +327,49 @@ async function runScenario02Nominal(track) {
     for (let i = 1; i <= 16; i += 1) {
       const ruleId = `HUB-SEC-${String(i).padStart(3, '0')}`;
       assert.ok(byId.has(ruleId), `Missing expected posture rule ${ruleId}`);
+      if (i <= 15) {
+        assert.notEqual(
+          byId.get(ruleId).status,
+          'SKIPPED',
+          `${ruleId} must evaluate deterministically (not SKIPPED)`
+        );
+      }
     }
-    assert.notEqual(byId.get('HUB-SEC-007').status, 'SKIPPED', 'HUB-SEC-007 must evaluate real /webhooks endpoint');
+    assert.equal(byId.get('HUB-SEC-007').status, 'PASS', 'HUB-SEC-007 must evaluate real /webhooks endpoint as PASS');
+    assert.equal(byId.get('HUB-SEC-009').status, 'WARN', 'HUB-SEC-009 must WARN on missing org.opencontainers.image.version label');
+    assert.equal(byId.get('HUB-SEC-011').status, 'FAIL', 'HUB-SEC-011 must FAIL on overprivileged stale-admin-pat');
+    assert.equal(byId.get('HUB-SEC-012').status, 'WARN', 'HUB-SEC-012 must WARN on inactive >90d token');
     assert.equal(byId.get('HUB-SEC-016').status, 'PASS', 'HUB-SEC-016 must PASS against verified baseline snapshot');
+
+    // Positive drift detection: mutate simulator tag state and assert HUB-SEC-016 evaluates FAIL, then restore
+    const originalTags = [...sim.tags.get('acme/webapp')];
+    try {
+      sim.tags.set('acme/webapp', [
+        ...originalTags,
+        {
+          name: 'drifted-tag',
+          digest: TARGET_INDEX_DIGEST,
+          full_size: 1024,
+          last_updated: '2026-06-01T00:00:00Z',
+          tag_last_pulled: '2026-06-01T00:00:00Z',
+          tag_status: 'active',
+          images: [],
+        },
+      ]);
+      const driftedAudit = await client.callTool({
+        name: 'hub_audit_security_posture',
+        arguments: { namespace: 'acme', baseline_file: baselinePath },
+      });
+      assert.equal(driftedAudit.structuredContent.ok, true);
+      const driftedById = new Map(driftedAudit.structuredContent.data.findings.map((f) => [f.ruleId, f]));
+      assert.equal(
+        driftedById.get('HUB-SEC-016').status,
+        'FAIL',
+        'HUB-SEC-016 must FAIL when namespace tag state drifts from baseline'
+      );
+    } finally {
+      sim.tags.set('acme/webapp', originalTags);
+    }
 
     // Tampered baseline SHA-256 fails closed
     const tamperedPath = path.join(workDir, 'tampered-baseline.json');
@@ -321,7 +387,7 @@ async function runScenario02Nominal(track) {
     const sarifPath = path.join(workDir, 'posture.sarif');
     const sarifRes = await client.callTool({
       name: 'hub_export_compliance_sarif',
-      arguments: { namespace: 'acme', output_path: sarifPath },
+      arguments: { namespace: 'acme', baseline_file: baselinePath, output_path: sarifPath },
     });
     assert.equal(sarifRes.structuredContent.ok, true);
     assert.equal(fs.statSync(sarifPath).mode & 0o777, 0o600);
@@ -543,6 +609,14 @@ async function runScenario04Adversarial(track) {
     ]) {
       assert.equal(isPrivateOrReservedIp(ip), true, `Expected SSRF block for ${ip}`);
       await assert.rejects(() => assertPublicHostname(ip), /SSRF|private|reserved|blocked/i);
+    }
+    // DNS-resolved private/reserved/IPv4-mapped/NAT64 targets via hostname must also be blocked
+    for (const resolvedIp of ['127.0.0.1', '10.0.0.1', '::ffff:10.0.0.1', '64:ff9b::127.0.0.1']) {
+      const family = resolvedIp.includes(':') ? 6 : 4;
+      await assert.rejects(
+        () => assertPublicHostname('hooks.example.org', async () => [{ address: resolvedIp, family }]),
+        /SSRF|private|reserved|blocked/i
+      );
     }
     for (const url of [
       'http://169.254.169.254/latest/meta-data/',
@@ -946,7 +1020,35 @@ async function runScenario06HttpAndSec17(track) {
       })
     );
     assert.equal(fs.existsSync(path.join(workDir, 'escaped.sarif')), false, 'REQ-027: Escaped SARIF file must not be created');
-    assert.equal(escapeCall.body.includes('"ok":false') || escapeCall.status >= 400, true);
+    assert.equal(escapeCall.body.includes('FILE_PERMISSION_ERROR'), true, 'REQ-027: Escape error must cite FILE_PERMISSION_ERROR');
+    assert.equal(escapeCall.body.includes('DOCKERHUB_DATA_DIR'), true, 'REQ-027: Escape error must cite DOCKERHUB_DATA_DIR');
+
+    // REQ-027 positive check: dockerhub:mutate principal succeeds writing SARIF inside DOCKERHUB_DATA_DIR with mode 0600
+    const allowedSarifPath = path.join(dataDir, 'allowed-http.sarif');
+    const allowedSarifCall = await rawHttp(
+      `${started.url}/mcp`,
+      'POST',
+      {
+        authorization: `Bearer ${mutToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'hub_export_compliance_sarif',
+          arguments: { namespace: 'acme', output_path: allowedSarifPath },
+        },
+      })
+    );
+    assert.equal(allowedSarifCall.status, 200, `Expected allowed HTTP SARIF export 200, got ${allowedSarifCall.status}: ${allowedSarifCall.body}`);
+    assert.equal(fs.existsSync(allowedSarifPath), true, 'Allowed SARIF file inside DOCKERHUB_DATA_DIR must be written');
+    assert.equal(fs.statSync(allowedSarifPath).mode & 0o777, 0o600);
+    assert.equal(fs.existsSync(`${allowedSarifPath}.sha256`), true);
+    assert.equal(fs.statSync(`${allowedSarifPath}.sha256`).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(fs.readFileSync(allowedSarifPath, 'utf8')).version, '2.1.0');
     track.pass('rbac_0600_scope_enforcement_and_six_owasp_oshp_headers');
 
     // SEC-06 NDJSON audit log is chmod 0600, non-empty valid NDJSON, and contains zero leaked secrets

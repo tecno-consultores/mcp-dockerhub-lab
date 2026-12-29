@@ -13,4 +13,4 @@ pre-push:
   parallel: false
   commands:
     unit-and-security:
-      run: bash ./scripts/qa.sh unit && bash ./scripts/verificar-secretos.sh
+      run: bash ./scripts/qa.sh unit && bash ./scripts/qa.sh security

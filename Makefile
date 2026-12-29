@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Tecno Consultores
 
-.PHONY: all sandbox scenario clean help qa-lint qa-unit qa-security qa-all certify
+.PHONY: all sandbox scenario clean qa-clean help qa-lint qa-unit qa-security qa-all certify
 
 all:
 	@./harness/run-lab.sh --json all
@@ -15,6 +15,8 @@ scenario:
 
 clean:
 	@./harness/run-lab.sh --json clean
+
+qa-clean:
 	@bash ./scripts/limpieza.sh
 
 qa-lint:

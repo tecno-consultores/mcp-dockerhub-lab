@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Tecno Consultores
 # Zero-dependency Rule Zero Ground-Truth Lab runner (1:1 parity with QA-LAB-11X-STD Dual-UX & Rule Zero).
+export LC_ALL=C
 set -euo pipefail
 
 SECONDS=0
@@ -65,9 +66,17 @@ strip_ansi() {
   sed -E $'s/\x1b\\[[0-9;?]*[ -/]*[@-~]//g; s/\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)//g'
 }
 
+normalize_exit_code() {
+  case "$1" in
+    0|1|2) printf '%s' "$1" ;;
+    *) printf '1' ;;
+  esac
+}
+
 emit_error_json() {
   local rc="$1" cmd="$2" msg="$3"
   local esc_cmd esc_msg
+  rc="$(normalize_exit_code "${rc}")"
   esc_cmd="$(json_escape "$(printf '%s' "${cmd}" | head -c 64)")"
   esc_msg="$(json_escape "$(printf '%s' "${msg}" | strip_ansi | tr '\n' ' ' | head -c 400)")"
   printf '{"schema_version":"1.0.0","tool":"%s","ok":false,"status":"FAIL","command":"%s","exit_code":%d,"duration_seconds":%d,"summary":"%s"}\n' \
@@ -76,6 +85,7 @@ emit_error_json() {
 
 fail_early() {
   local rc="$1" cmd="$2" msg="$3"
+  rc="$(normalize_exit_code "${rc}")"
   if [ "${JSON_MODE}" -eq 1 ]; then
     emit_error_json "${rc}" "${cmd}" "${msg}"
   else
@@ -131,17 +141,62 @@ validate_log_dir() {
 
 validate_lock_file() {
   local raw="$1"
+  local out_var="$2"
   local canon_tmp
   canon_tmp="$(cd -P /tmp && pwd)"
-  if [ -z "${raw}" ] || [[ "${raw}" == *$'\n'* ]] || [[ "${raw}" == *".."* ]] || [[ "${raw}" != /tmp/* && "${raw}" != "${canon_tmp}/"* ]]; then
+  if [ -z "${raw}" ] || [[ "${raw}" == *$'\n'* ]] || [[ "${raw}" == *".."* ]] || [[ "${raw}" == *"/./"* ]] || [[ "${raw}" == *"/." ]]; then
     echo "ERROR: Refusing unsafe LAB_LOCK_FILE (must reside under /tmp/): '${raw}'" >&2
     return 2
   fi
-  if [ -L "${raw}" ]; then
-    echo "ERROR: Refusing symlink LAB_LOCK_FILE: '${raw}'" >&2
+  local norm="${raw}"
+  while [[ "${norm}" == *"//"* ]]; do
+    norm="${norm//\/\//\/}"
+  done
+  while [[ "${norm}" == */ && "${norm}" != "/" ]]; do
+    norm="${norm%/}"
+  done
+  if [ "${norm}" = "/tmp" ] || [ "${norm}" = "${canon_tmp}" ] || [[ "${norm}" != /tmp/* && "${norm}" != "${canon_tmp}/"* ]]; then
+    echo "ERROR: Refusing unsafe LAB_LOCK_FILE (must reside under /tmp/): '${raw}'" >&2
     return 2
   fi
-  return 0
+  local probe="${norm}"
+  while [ "${probe}" != "/" ]; do
+    if [ -L "${probe}" ]; then
+      echo "ERROR: Refusing symlink in LAB_LOCK_FILE path: '${probe}'" >&2
+      return 2
+    fi
+    probe="${probe%/*}"
+    [ -n "${probe}" ] || probe="/"
+  done
+  if [ -d "${norm}" ]; then
+    echo "ERROR: LAB_LOCK_FILE cannot be a directory: '${norm}'" >&2
+    return 2
+  fi
+  if [ -e "${norm}" ] && [ ! -f "${norm}" ]; then
+    echo "ERROR: LAB_LOCK_FILE must be a regular file: '${norm}'" >&2
+    return 2
+  fi
+  printf -v "${out_var}" '%s' "${norm}"
+}
+
+with_lab_lock() {
+  local lock_norm=""
+  validate_lock_file "${LAB_LOCK_FILE}" lock_norm || return 2
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "ERROR: Rule Zero requires 'flock' for QA_MAX_CONCURRENT_CONTAINERS=1 serialization." >&2
+    return 2
+  fi
+  (umask 077 && mkdir -p "$(dirname "${lock_norm}")") || return 2
+  (
+    umask 077
+    exec 9>"${lock_norm}"
+    chmod 0600 "${lock_norm}" 2>/dev/null || true
+    if ! flock -n 9; then
+      echo "ERROR: Concurrent lab container execution blocked (QA_MAX_CONCURRENT_CONTAINERS=1; lock held: ${lock_norm})." >&2
+      exit 2
+    fi
+    "$@"
+  )
 }
 
 compute_scenarios_sha256() {
@@ -210,7 +265,6 @@ resolve_sandbox() {
 run_verifier() {
   assert_rule_zero || return $?
   resolve_sandbox || return $?
-  validate_lock_file "${LAB_LOCK_FILE}" || return $?
   (umask 077 && mkdir -p "${SANDBOX_ABS}")
 
   local -a env_masks=()
@@ -226,48 +280,47 @@ run_verifier() {
   local pre_sha post_sha docker_rc=0
   pre_sha="$(compute_scenarios_sha256)" || return $?
 
-  (
-    umask 077
-    exec 9>"${LAB_LOCK_FILE}"
-    chmod 0600 "${LAB_LOCK_FILE}" 2>/dev/null || true
-    if command -v flock >/dev/null 2>&1; then
-      if ! flock -n 9; then
-        echo "ERROR: Concurrent lab container execution blocked (QA_MAX_CONCURRENT_CONTAINERS=1; lock held: ${LAB_LOCK_FILE})." >&2
-        exit 2
-      fi
-    fi
-
-    docker run --rm --restart=no --init --network none \
-      --read-only \
-      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
-      --cpus="${QA_CPU_LIMIT:-2.0}" \
-      --memory="${QA_MEM_LIMIT:-2g}" \
-      --pids-limit="${QA_PIDS_LIMIT:-256}" \
-      --security-opt=no-new-privileges:true \
-      --cap-drop=ALL \
-      -u "${DOCKER_UID}:${DOCKER_GID}" \
-      -e HOME=/tmp \
-      -e NO_COLOR=1 \
-      -e TERM=dumb \
-      -e QA_MAX_CONCURRENT_CONTAINERS=1 \
-      -e LAB_UPSTREAM_DIR=/upstream \
-      -e LAB_SANDBOX_DIR=/sandbox \
-      -e LAB_ROOT_DIR=/lab \
-      -v "${UPSTREAM_ABS}:/upstream:ro" \
-      -v "${LAB_ROOT}:/lab:ro" \
-      -v "${SANDBOX_ABS}:/sandbox:rw" \
-      ${env_masks[@]+"${env_masks[@]}"} \
-      -w /lab \
-      "${QA_NODE_IMAGE}" \
-      node /lab/harness/verify-lab.mjs "$@"
-  ) || docker_rc=$?
+  docker run --rm --restart=no --init --network none \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+    --cpus="${QA_CPU_LIMIT:-2.0}" \
+    --memory="${QA_MEM_LIMIT:-2g}" \
+    --pids-limit="${QA_PIDS_LIMIT:-256}" \
+    --security-opt=no-new-privileges:true \
+    --cap-drop=ALL \
+    -u "${DOCKER_UID}:${DOCKER_GID}" \
+    -e HOME=/tmp \
+    -e NO_COLOR=1 \
+    -e TERM=dumb \
+    -e QA_MAX_CONCURRENT_CONTAINERS=1 \
+    -e LAB_UPSTREAM_DIR=/upstream \
+    -e LAB_SANDBOX_DIR=/sandbox \
+    -e LAB_ROOT_DIR=/lab \
+    -v "${UPSTREAM_ABS}:/upstream:ro" \
+    -v "${LAB_ROOT}:/lab:ro" \
+    -v "${SANDBOX_ABS}:/sandbox:rw" \
+    ${env_masks[@]+"${env_masks[@]}"} \
+    -w /lab \
+    "${QA_NODE_IMAGE}" \
+    node /lab/harness/verify-lab.mjs "$@" || docker_rc=$?
 
   post_sha="$(compute_scenarios_sha256)" || return $?
   if [ "${pre_sha}" != "${post_sha}" ]; then
     echo "ERROR [ZERO-FOOTPRINT]: scenarios/ SHA-256 mutated during run (${pre_sha} != ${post_sha})." >&2
     return 1
   fi
-  return "${docker_rc}"
+  return "$(normalize_exit_code "${docker_rc}")"
+}
+
+run_scenario_locked() {
+  local scenario_name="$1"
+  "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" --scenario "${scenario_name}" || return $?
+  run_verifier --scenario "${scenario_name}"
+}
+
+run_all_locked() {
+  "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" || return $?
+  run_verifier --all
 }
 
 POSITIONAL=()
@@ -303,33 +356,48 @@ if [ "${EUID}" -eq 0 ] && [ ! -f /.dockerenv ]; then
   fail_early 2 "${CMD}" "Rule Zero forbids running mcp-dockerhub-lab as host root (EUID=0)."
 fi
 
+VALID_LOG_DIR=""
+if [ -n "${CUSTOM_LOG_DIR}" ]; then
+  if [ "${JSON_MODE}" -eq 1 ]; then
+    validate_log_dir "${CUSTOM_LOG_DIR}" VALID_LOG_DIR 2>/dev/null || fail_early 2 "${CMD}" "Invalid --log-dir: ${CUSTOM_LOG_DIR}"
+  else
+    validate_log_dir "${CUSTOM_LOG_DIR}" VALID_LOG_DIR || fail_early 2 "${CMD}" "Invalid --log-dir: ${CUSTOM_LOG_DIR}"
+  fi
+fi
+
 dispatch() {
   case "${CMD}" in
     help|-h|--help)
       usage
       ;;
     sandbox)
+      if [ "${#CMD_ARGS[@]}" -eq 0 ]; then
+        :
+      elif [ "${#CMD_ARGS[@]}" -eq 2 ] && [ "${CMD_ARGS[0]}" = "--scenario" ] && [ -n "${CMD_ARGS[1]}" ]; then
+        :
+      else
+        echo "ERROR: sandbox accepts only optional '--scenario <name>' (override destination with SANDBOX_DIR)" >&2
+        return 2
+      fi
       resolve_sandbox || return $?
-      "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" "${CMD_ARGS[@]+"${CMD_ARGS[@]}"}"
+      with_lab_lock "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" "${CMD_ARGS[@]+"${CMD_ARGS[@]}"}"
       ;;
     scenario)
       [ "${#CMD_ARGS[@]}" -eq 1 ] || { echo "ERROR: scenario requires exactly 1 scenario name" >&2; return 2; }
       assert_rule_zero || return $?
       resolve_sandbox || return $?
-      "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" --scenario "${CMD_ARGS[0]}" || return $?
-      run_verifier --scenario "${CMD_ARGS[0]}"
+      with_lab_lock run_scenario_locked "${CMD_ARGS[0]}"
       ;;
     all)
       [ "${#CMD_ARGS[@]}" -eq 0 ] || { echo "ERROR: all accepts no extra arguments" >&2; return 2; }
       assert_rule_zero || return $?
       resolve_sandbox || return $?
-      "${SCRIPT_DIR}/spawn-sandbox.sh" --dest "${SANDBOX_ABS}" || return $?
-      run_verifier --all
+      with_lab_lock run_all_locked
       ;;
     clean)
       [ "${#CMD_ARGS[@]}" -eq 0 ] || { echo "ERROR: clean accepts no extra arguments" >&2; return 2; }
       resolve_sandbox || return $?
-      "${SCRIPT_DIR}/clean-sandbox.sh" --dest "${SANDBOX_ABS}"
+      with_lab_lock "${SCRIPT_DIR}/clean-sandbox.sh" --dest "${SANDBOX_ABS}"
       ;;
   esac
 }
@@ -344,8 +412,9 @@ if [ "${CMD}" = "help" ] || [ "${CMD}" = "-h" ] || [ "${CMD}" = "--help" ]; then
 fi
 
 if [ "${QUIET_MODE}" -eq 0 ]; then
-  dispatch
-  exit $?
+  NON_QUIET_RC=0
+  dispatch || NON_QUIET_RC=$?
+  exit "$(normalize_exit_code "${NON_QUIET_RC}")"
 fi
 
 TEMP_LOG_DIR=""
@@ -356,14 +425,12 @@ cleanup_temp_log_dir() {
 }
 trap cleanup_temp_log_dir EXIT INT TERM
 
-if [ -n "${CUSTOM_LOG_DIR}" ]; then
-  VALID_LOG_DIR=""
-  if [ "${JSON_MODE}" -eq 1 ]; then
-    validate_log_dir "${CUSTOM_LOG_DIR}" VALID_LOG_DIR 2>/dev/null || fail_early 2 "${CMD}" "Invalid --log-dir: ${CUSTOM_LOG_DIR}"
-  else
-    validate_log_dir "${CUSTOM_LOG_DIR}" VALID_LOG_DIR || fail_early 2 "${CMD}" "Invalid --log-dir: ${CUSTOM_LOG_DIR}"
+if [ -n "${VALID_LOG_DIR}" ]; then
+  (umask 077 && mkdir -p "${VALID_LOG_DIR}") || fail_early 2 "${CMD}" "Cannot create --log-dir: ${VALID_LOG_DIR}"
+  chmod 0700 "${VALID_LOG_DIR}" 2>/dev/null || fail_early 2 "${CMD}" "Cannot enforce mode 0700 on --log-dir: ${VALID_LOG_DIR}"
+  if [ "$(stat -c '%a' "${VALID_LOG_DIR}" 2>/dev/null || echo '777')" != "700" ]; then
+    fail_early 2 "${CMD}" "Refusing --log-dir without mode 0700: ${VALID_LOG_DIR}"
   fi
-  (umask 077 && mkdir -p "${VALID_LOG_DIR}")
   LOG_DIR="${VALID_LOG_DIR}"
 elif [ "${CMD}" = "clean" ]; then
   TEMP_LOG_DIR="$(umask 077 && mktemp -d "/tmp/${LAB_NAME}-clean.XXXXXX")"
@@ -388,6 +455,7 @@ set +e
 RUN_RC=$?
 set -e
 chmod 0600 "${LOG_FILE}" 2>/dev/null || true
+RUN_RC="$(normalize_exit_code "${RUN_RC}")"
 
 if [ "${RUN_RC}" -eq 0 ]; then
   RAW_SUMMARY="$(grep -E 'LAB_SUMMARY:|Cleaned sandbox|Sandbox already clean|Spawned ' "${LOG_FILE}" | tail -n 1 | strip_ansi || true)"
@@ -405,6 +473,12 @@ if [ "${RUN_RC}" -eq 0 ]; then
       PAYLOAD="$(printf '{"schema_version":"1.0.0","tool":"%s","ok":true,"status":"PASS","command":"%s","exit_code":0,"duration_seconds":%d,"summary":"%s","log_path":"%s"}' \
         "${LAB_NAME}" "${ESC_CMD}" "${SECONDS}" "${ESC_SUM}" "${ESC_LOG}")"
     else
+      PAYLOAD="$(printf '{"schema_version":"1.0.0","tool":"%s","ok":true,"status":"PASS","command":"%s","exit_code":0,"duration_seconds":%d,"summary":"%s"}' \
+        "${LAB_NAME}" "${ESC_CMD}" "${SECONDS}" "${ESC_SUM}")"
+    fi
+    MAX_PASS_BYTES=2046
+    if [ "${#PAYLOAD}" -gt "${MAX_PASS_BYTES}" ]; then
+      ESC_SUM="$(json_escape "$(printf '%s' "${RAW_SUMMARY}" | head -c 120)")"
       PAYLOAD="$(printf '{"schema_version":"1.0.0","tool":"%s","ok":true,"status":"PASS","command":"%s","exit_code":0,"duration_seconds":%d,"summary":"%s"}' \
         "${LAB_NAME}" "${ESC_CMD}" "${SECONDS}" "${ESC_SUM}")"
     fi
@@ -433,6 +507,11 @@ if [ "${JSON_MODE}" -eq 1 ]; then
       [ "${#PAYLOAD}" -le "${MAX_FAIL_BYTES}" ] && break
       BUDGET=$((BUDGET / 2))
     done
+    if [ "${#PAYLOAD}" -gt "${MAX_FAIL_BYTES}" ]; then
+      ESC_LOG="$(json_escape "$(printf '%s' "${LOG_FILE}" | head -c 256)")"
+      PAYLOAD="$(printf '{"schema_version":"1.0.0","tool":"%s","ok":false,"status":"FAIL","command":"%s","exit_code":%d,"duration_seconds":%d,"summary":"%s failed (exit %d)","log_path":"%s","tail":""}' \
+        "${LAB_NAME}" "${ESC_CMD}" "${RUN_RC}" "${SECONDS}" "${ESC_CMD}" "${RUN_RC}" "${ESC_LOG}")"
+    fi
   fi
   printf '%s\n' "${PAYLOAD}"
 else

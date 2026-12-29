@@ -274,11 +274,7 @@ export class LabHubOciSimulator {
         sendJson(res, 400, { errors: [{ code: 'BAD_REQUEST' }] }, rl);
         return;
       }
-      if (ref === `sha256:${'0'.repeat(64)}`) {
-        sendJson(res, 404, { errors: [{ code: 'MANIFEST_UNKNOWN' }] }, rl);
-        return;
-      }
-      if (ref === AMD64_DIGEST) {
+      if (ref === AMD64_DIGEST || ref === ARM64_DIGEST) {
         const body = {
           schemaVersion: 2,
           mediaType: 'application/vnd.oci.image.manifest.v1+json',
@@ -287,13 +283,30 @@ export class LabHubOciSimulator {
         };
         res.writeHead(200, {
           'content-type': 'application/vnd.oci.image.manifest.v1+json',
-          'docker-content-digest': AMD64_DIGEST,
+          'docker-content-digest': ref,
           ...rl,
         });
         res.end(method === 'HEAD' ? '' : JSON.stringify(body));
         return;
       }
-      const digest = ref === '1.1.0' || ref === N_MINUS_1_DIGEST ? N_MINUS_1_DIGEST : TARGET_INDEX_DIGEST;
+      const knownIndexRefs = new Map([
+        ['latest', TARGET_INDEX_DIGEST],
+        ['1.2.0', TARGET_INDEX_DIGEST],
+        ['shared-alias', TARGET_INDEX_DIGEST],
+        [TARGET_INDEX_DIGEST, TARGET_INDEX_DIGEST],
+        ['1.1.0', N_MINUS_1_DIGEST],
+        ['prev-release', N_MINUS_1_DIGEST],
+        [N_MINUS_1_DIGEST, N_MINUS_1_DIGEST],
+        ['release-2026', IMMUTABLE_DIGEST],
+        [IMMUTABLE_DIGEST, IMMUTABLE_DIGEST],
+        ['prunable-old', OLD_PRUNABLE_DIGEST],
+        [OLD_PRUNABLE_DIGEST, OLD_PRUNABLE_DIGEST],
+      ]);
+      const digest = knownIndexRefs.get(ref);
+      if (!digest) {
+        sendJson(res, 404, { errors: [{ code: 'MANIFEST_UNKNOWN' }] }, rl);
+        return;
+      }
       const body = {
         schemaVersion: 2,
         mediaType: 'application/vnd.oci.image.index.v1+json',

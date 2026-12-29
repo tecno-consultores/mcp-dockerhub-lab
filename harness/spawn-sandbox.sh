@@ -3,9 +3,9 @@
 # Copies immutable lab scenarios into a disposable sandbox under /tmp (Zero-Footprint guarantee).
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LAB_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-LAB_NAME="$(basename "${LAB_ROOT}")"
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LAB_ROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
+LAB_NAME="mcp-dockerhub-lab"
 SCENARIOS_ROOT="${LAB_ROOT}/scenarios"
 DEST="/tmp/${LAB_NAME}-sandbox"
 SELECTED_SCENARIO=""
@@ -38,7 +38,7 @@ source "${SCRIPT_DIR}/_sandbox-path-guard.sh"
 
 NORM_DEST=""
 resolve_and_validate_sandbox_dest "${DEST}" "${LAB_ROOT}" NORM_DEST "sandbox destination" || exit 1
-mkdir -p "${NORM_DEST}"
+(umask 077 && mkdir -p "${NORM_DEST}")
 
 validate_scenario_name() {
   local name="$1"

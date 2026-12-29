@@ -1,8 +1,9 @@
 # mcp-dockerhub-lab
 
-> Zero-Footprint QA-11X Ground-Truth laboratory for @sinfallas/mcp-dockerhub-rest (6 trimodal/adversarial offline scenarios, Rule Zero Docker, Dual-UX JSON <= 2 KB).
+> Zero-Footprint QA-11X Enterprise Ground-Truth laboratory for `@sinfallas/mcp-dockerhub-rest` (`v1.2.0+`, 6 trimodal/adversarial offline scenarios, Rule Zero Docker, Dual-UX JSON `<= 2 KB` PASS / `<= 8 KB` FAIL, 0 ANSI).
 
 - Runner: `./harness/run-lab.sh --json all`
 - Cleanup: `./harness/run-lab.sh --json clean`
-- Target: `../mcp-dockerhub-rest` (:ro)
+- Enterprise QA Gate: `./scripts/qa.sh all` (ShellCheck, Node syntax, BATS + Node unit tests, offline Trivy secret & IaC scans)
+- Target: `../mcp-dockerhub-rest` (`:ro`, `dist/` compiled)
 - CALM: `architecture/mcp-dockerhub-lab.calm.json`
