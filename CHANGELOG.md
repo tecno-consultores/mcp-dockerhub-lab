@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### Added
 - QA-11X v3 Enterprise Thin-Repo governance hydration (`.qa-11x.json` v3, `AGENTS.md` Thin-Repo Connector, `ROADMAP.md`, `docs/adr/0001-record-architecture-decisions.md`, `.github/CODEOWNERS`, `docker-compose.qa.yml`, `lefthook.yml`, `.github/workflows/qa-11x-pr.yml`, and `scripts/{qa,verificar-secretos,auditar-infra,limpieza,actualizar-grafos-graphify}.sh`).
 - Real-world BATS behavioral test suite (`test/test__sandbox-path-guard.bats`, `test/test_spawn-sandbox.bats`, `test/test_clean-sandbox.bats`, `test/test_run-lab.bats`, `test/test_scripts.bats` — 23 assertions) and Node.js harness unit suite (`test/harness.test.mjs` — 4 assertions) run inside serialized non-root read-only offline Docker.
