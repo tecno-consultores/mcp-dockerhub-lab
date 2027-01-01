@@ -185,18 +185,19 @@ async function runScenario01Virgin(track) {
   assert.equal(fetchCalled, false);
   track.pass('offline_mode_zero_egress');
 
-  // 5. Default sre-ro profile exposes exact 19 read-only tools with readOnlyHint=true, destructiveHint=false
+  // 5. Default sre-ro profile exposes exact 20 read-only tools with readOnlyHint=true, destructiveHint=false
   const { Client } = await loadSdk('client/index.js');
   const { InMemoryTransport } = await loadSdk('inMemory.js');
   const created = createDockerHubMcpServer({ runtime: offlineRuntime });
-  assert.equal(created.registeredToolNames.length, 19);
+  assert.equal(created.registeredToolNames.length, 20);
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'lab-virgin-client', version: '1.2.0' });
   try {
     await created.server.connect(st);
     await client.connect(ct);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 19);
+    assert.equal(listed.tools.length, 20);
+    assert.equal(listed.tools.some((t) => t.name === 'hub_diff_sbom_attestations'), true);
     for (const tool of listed.tools) {
       assert.equal(
         tool.annotations?.readOnlyHint,
@@ -214,7 +215,7 @@ async function runScenario01Virgin(track) {
     await ct.close();
     await st.close();
   }
-  track.pass('default_sre_ro_exposes_19_read_only_tools');
+  track.pass('default_sre_ro_exposes_20_read_only_tools');
 }
 
 async function runScenario02Nominal(track) {
@@ -249,10 +250,10 @@ async function runScenario02Nominal(track) {
     const tools = await client.listTools();
     const resources = await client.listResources();
     const prompts = await client.listPrompts();
-    assert.equal(tools.tools.length, 19);
+    assert.equal(tools.tools.length, 20);
     assert.equal(resources.resources.length, 4);
     assert.equal(prompts.prompts.length, 4);
-    track.pass('inmemory_transport_19_tools_4_resources_4_prompts');
+    track.pass('inmemory_transport_20_tools_4_resources_4_prompts');
 
     // Inspect multi-arch OCI manifest: platforms, config.labels, attestations/referrers, and RateLimit-*
     const ociRes = await client.callTool({
@@ -1071,6 +1072,238 @@ async function runScenario06HttpAndSec17(track) {
   }
 }
 
+async function runScenario07SbomAndOptInOci(track) {
+  const { loadRuntimeConfig } = await loadUpstream('config/inventory.js');
+  const { createDockerHubMcpServer } = await loadUpstream('mcp/server.js');
+  const { ATTESTATION_BLOB_MAX_BYTES, OciClient } = await loadUpstream('client/ociClient.js');
+  const { Client } = await loadSdk('client/index.js');
+  const { InMemoryTransport } = await loadSdk('inMemory.js');
+
+  const DIGEST_A = `sha256:${'a'.repeat(64)}`;
+  const DIGEST_B = `sha256:${'b'.repeat(64)}`;
+  const ATT_A = `sha256:${'1'.repeat(64)}`;
+  const ATT_B = `sha256:${'2'.repeat(64)}`;
+  const BLOB_A = `sha256:${'3'.repeat(64)}`;
+  const BLOB_B = `sha256:${'4'.repeat(64)}`;
+  const BLOB_HUGE = `sha256:${'5'.repeat(64)}`;
+
+  let authMode = 'valid';
+  let referrersMode = 'api';
+  let tokenHits = 0;
+
+  const encodeDsse = (statement, keyid) =>
+    JSON.stringify({
+      payloadType: 'application/vnd.in-toto+json',
+      payload: Buffer.from(JSON.stringify(statement), 'utf8').toString('base64'),
+      signatures: [{ keyid, sig: 'FAKE_SIG_LAB_0001' }],
+    });
+
+  let baseUrl = '';
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const p = decodeURIComponent(u.pathname);
+    const send = (status, body, headers = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', ...headers });
+      res.end(typeof body === 'string' ? body : JSON.stringify(body));
+    };
+
+    if (p === '/token') {
+      tokenHits += 1;
+      return send(200, { token: 'lab-ext-bearer', expires_in: 300 });
+    }
+    if (authMode !== 'anon' && req.headers.authorization !== 'Bearer lab-ext-bearer') {
+      const realm =
+        authMode === 'evil-realm' ? 'https://evil.attacker.example/token' : `${baseUrl}/token`;
+      return send(
+        401,
+        { errors: [{ code: 'UNAUTHORIZED' }] },
+        { 'www-authenticate': `Bearer realm="${realm}",service="ghcr.io",scope="repository:acme/webapp:pull"` }
+      );
+    }
+    if (p === '/v2/acme/webapp/manifests/v1.0.0') {
+      return send(
+        200,
+        { mediaType: 'application/vnd.oci.image.manifest.v1+json', layers: [{ size: 1024 }] },
+        { 'docker-content-digest': DIGEST_A }
+      );
+    }
+    if (p === '/v2/acme/webapp/manifests/v1.1.0') {
+      return send(
+        200,
+        { mediaType: 'application/vnd.oci.image.manifest.v1+json', layers: [{ size: 1024 }] },
+        { 'docker-content-digest': DIGEST_B }
+      );
+    }
+    if (p === `/v2/acme/webapp/referrers/${DIGEST_A}`) {
+      if (referrersMode === 'tag-fallback') return send(404, { errors: [] });
+      return send(200, {
+        manifests: [{ digest: ATT_A, mediaType: 'application/vnd.oci.image.manifest.v1+json', artifactType: 'application/vnd.cyclonedx+json' }],
+      });
+    }
+    if (p === `/v2/acme/webapp/manifests/sha256-${'a'.repeat(64)}`) {
+      return send(200, {
+        manifests: [{ digest: ATT_A, mediaType: 'application/vnd.oci.image.manifest.v1+json', artifactType: 'application/vnd.cyclonedx+json' }],
+      });
+    }
+    if (p === `/v2/acme/webapp/referrers/${DIGEST_B}`) {
+      return send(200, {
+        manifests: [{ digest: ATT_B, mediaType: 'application/vnd.oci.image.manifest.v1+json', artifactType: 'application/spdx+json' }],
+      });
+    }
+    if (p === `/v2/acme/webapp/manifests/${ATT_A}`) {
+      return send(200, {
+        layers: [{ mediaType: 'application/vnd.in-toto+json', digest: BLOB_A }],
+      });
+    }
+    if (p === `/v2/acme/webapp/manifests/${ATT_B}`) {
+      return send(200, {
+        layers: [{ mediaType: 'application/spdx+json', digest: BLOB_B }],
+      });
+    }
+    if (p === `/v2/acme/webapp/blobs/${BLOB_A}`) {
+      return send(
+        200,
+        encodeDsse(
+          {
+            predicateType: 'https://cyclonedx.org/bom',
+            predicate: {
+              components: [
+                { name: 'openssl', version: '3.0.14', purl: 'pkg:deb/debian/openssl@3.0.14' },
+                { name: 'legacy-pkg', version: '1.0.0' },
+              ],
+            },
+          },
+          'cosign-base'
+        )
+      );
+    }
+    if (p === `/v2/acme/webapp/blobs/${BLOB_B}`) {
+      return send(200, {
+        spdxVersion: 'SPDX-2.3',
+        packages: [
+          {
+            name: 'openssl',
+            versionInfo: '3.0.15',
+            externalRefs: [{ referenceType: 'purl', referenceLocator: 'pkg:deb/debian/openssl@3.0.15' }],
+          },
+          { name: 'new-pkg', versionInfo: '2.0.0' },
+        ],
+      });
+    }
+    if (p === `/v2/acme/webapp/blobs/${BLOB_HUGE}`) {
+      return send(200, 'x'.repeat(ATTESTATION_BLOB_MAX_BYTES + 256));
+    }
+    return send(404, { errors: [{ code: 'MANIFEST_UNKNOWN' }] });
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${String(srv.address().port)}`;
+
+  try {
+    // 1. Default empty DOCKERHUB_OCI_EXTRA_REGISTRIES MUST reject ghcr.io fail-closed
+    const defaultRuntime = loadRuntimeConfig({ DOCKERHUB_USERNAME: 'acme', DOCKERHUB_TOKEN: FAKE_PAT });
+    const defaultAccount = defaultRuntime.accounts.get(defaultRuntime.defaultAccountId);
+    const lockedOci = new OciClient(defaultAccount, {
+      allowLocalOrigin: baseUrl,
+      registryBaseOverrides: { 'ghcr.io': baseUrl },
+    });
+    await assert.rejects(
+      () => lockedOci.inspectManifest('acme', 'webapp', 'v1.0.0', { registry: 'ghcr.io' }),
+      (err) => err?.code === 'SSRF_BLOCKED'
+    );
+    track.pass('default_empty_extra_registries_blocks_ghcr_fail_closed');
+
+    // 2. Malicious WWW-Authenticate realm MUST abort fail-closed with SSRF_BLOCKED
+    authMode = 'evil-realm';
+    const optInOci = new OciClient(defaultAccount, {
+      allowLocalOrigin: baseUrl,
+      extraRegistries: ['ghcr.io', 'zot.example.com'],
+      registryBaseOverrides: { 'ghcr.io': baseUrl, 'zot.example.com': baseUrl },
+    });
+    await assert.rejects(
+      () => optInOci.headManifest('acme', 'webapp', 'v1.0.0', 'ghcr.io'),
+      (err) => err?.code === 'SSRF_BLOCKED'
+    );
+    track.pass('untrusted_bearer_realm_blocked_ssrf_fail_closed');
+
+    // 3. Opt-in GHCR Bearer challenge + Zot OCI 1.1 Referrers Tag Schema fallback
+    authMode = 'valid';
+    referrersMode = 'api';
+    tokenHits = 0;
+    const ghcrInsp = await optInOci.inspectManifest('acme', 'webapp', 'v1.0.0', {
+      registry: 'ghcr.io',
+      includeConfig: false,
+    });
+    assert.equal(ghcrInsp.registry, 'ghcr.io');
+    assert.equal(ghcrInsp.attestations[0]?.source, 'referrers');
+    assert.equal(tokenHits, 1);
+
+    authMode = 'anon';
+    referrersMode = 'tag-fallback';
+    const zotInsp = await optInOci.inspectManifest('acme', 'webapp', 'v1.0.0', {
+      registry: 'zot.example.com',
+      includeConfig: false,
+    });
+    assert.equal(zotInsp.registry, 'zot.example.com');
+    assert.equal(zotInsp.attestations[0]?.source, 'referrers-tag');
+    track.pass('optin_multi_registry_bearer_challenge_and_tag_fallback_pass');
+
+    // 4. Real MCP InMemoryTransport hub_diff_sbom_attestations + >2 MiB blob cap fail-closed
+    authMode = 'valid';
+    referrersMode = 'api';
+    const optRuntime = loadRuntimeConfig({
+      DOCKERHUB_USERNAME: 'acme',
+      DOCKERHUB_TOKEN: FAKE_PAT,
+      DOCKERHUB_PROFILE: 'sre-ro',
+      DOCKERHUB_OCI_EXTRA_REGISTRIES: 'ghcr.io',
+    });
+    const created = createDockerHubMcpServer({
+      runtime: optRuntime,
+      ociDeps: {
+        authBaseUrl: baseUrl,
+        registryBaseUrl: baseUrl,
+        allowLocalOrigin: baseUrl,
+        registryBaseOverrides: { 'ghcr.io': baseUrl },
+      },
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'lab-sbom-client', version: '1.2.0' });
+    await created.server.connect(st);
+    await client.connect(ct);
+    try {
+      const diffRes = await client.callTool({
+        name: 'hub_diff_sbom_attestations',
+        arguments: {
+          namespace: 'acme',
+          repository: 'webapp',
+          base_ref: 'v1.0.0',
+          target_ref: 'v1.1.0',
+          registry: 'ghcr.io',
+        },
+      });
+      const data = diffRes.structuredContent?.data;
+      assert.equal(diffRes.structuredContent?.ok, true);
+      assert.equal(data.registry, 'ghcr.io');
+      assert.deepEqual(data.added_packages.map((p) => p.name), ['new-pkg']);
+      assert.deepEqual(data.removed_packages.map((p) => p.name), ['legacy-pkg']);
+      assert.equal(data.changed_packages[0]?.name, 'openssl');
+      assert.equal(data.changed_packages[0]?.from_version, '3.0.14');
+      assert.equal(data.changed_packages[0]?.to_version, '3.0.15');
+      assert.ok(data.base.signers.includes('dsse:cosign-base'));
+    } finally {
+      await client.close();
+      await created.server.close();
+    }
+
+    await assert.rejects(
+      () => optInOci.fetchJsonBlob('acme', 'webapp', BLOB_HUGE, { registry: 'ghcr.io' }),
+      (err) => err?.code === 'SSRF_BLOCKED'
+    );
+    track.pass('hub_diff_sbom_attestations_dsse_cyclonedx_spdx_and_oversized_cap');
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+}
+
 export const SCENARIOS = [
   ['01-virgin-tty-fileguard-offline', runScenario01Virgin],
   ['02-nominal-sre-ro-oci-sarif', runScenario02Nominal],
@@ -1078,6 +1311,7 @@ export const SCENARIOS = [
   ['04-adversarial-d5-d6-d7-ssrf-retired', runScenario04Adversarial],
   ['05-degraded-ratelimit-circuit-plan', runScenario05Degraded],
   ['06-streamable-http-rbac-sec17-audit', runScenario06HttpAndSec17],
+  ['07-sbom-diff-and-optin-oci-v11', runScenario07SbomAndOptInOci],
 ];
 
 async function main() {

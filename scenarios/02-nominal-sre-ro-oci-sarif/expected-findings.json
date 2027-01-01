@@ -5,7 +5,7 @@
   "mode": "nominal",
   "expected_status": "PASS",
   "assertions": [
-    "inmemory_transport_19_tools_4_resources_4_prompts",
+    "inmemory_transport_20_tools_4_resources_4_prompts",
     "oci_multi_arch_index_digest_labels_referrers_and_ratelimit",
     "ops11x_digest_and_n_minus_1_rollback_verified",
     "hub_sec_001_016_deterministic_no_hardcoded_pass",

@@ -19,8 +19,8 @@ import {
 } from '../harness/verify-lab.mjs';
 
 describe('verify-lab manifest & CLI selection helpers', () => {
-  it('exposes exactly 6 scenarios matching scenarios/ directories', () => {
-    assert.equal(SCENARIOS.length, 6);
+  it('exposes exactly 7 scenarios matching scenarios/ directories', () => {
+    assert.equal(SCENARIOS.length, 7);
     const scenariosDir = path.resolve(import.meta.dirname, '..', 'scenarios');
     for (const [name] of SCENARIOS) {
       const manifestPath = path.join(scenariosDir, name, 'expected-findings.json');
@@ -79,8 +79,8 @@ describe('verify-lab manifest & CLI selection helpers', () => {
   });
 
   it('parses --all, --scenario <name>, and rejects unknown/invalid CLI arguments with exitCode 2', () => {
-    assert.equal(parseCliSelection([], SCENARIOS).length, 6);
-    assert.equal(parseCliSelection(['--all'], SCENARIOS).length, 6);
+    assert.equal(parseCliSelection([], SCENARIOS).length, 7);
+    assert.equal(parseCliSelection(['--all'], SCENARIOS).length, 7);
     const single = parseCliSelection(['--scenario', '01-virgin-tty-fileguard-offline'], SCENARIOS);
     assert.equal(single.length, 1);
     assert.equal(single[0][0], '01-virgin-tty-fileguard-offline');

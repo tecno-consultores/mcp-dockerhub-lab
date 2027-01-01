@@ -4,7 +4,7 @@
     {
       "qa-11x": {
         "standard": "QA-11X v3.30",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "project": "mcp-dockerhub-lab",
         "tier": "enterprise",
         "owner": "Tecno Consultores"
@@ -13,7 +13,7 @@
   ],
   "unique-id": "mcp-dockerhub-lab-architecture",
   "name": "mcp-dockerhub-lab Ground-Truth Verification Architecture",
-  "description": "Zero-footprint offline Ground-Truth laboratory exercising @sinfallas/mcp-dockerhub-rest (:ro) against 6 trimodal and adversarial scenarios covering TTY/fileGuard/offline, nominal sre-ro + OCI + Ops-11X + SARIF, Safe Mode D1-D8 pruning, D5/D6/D7 + SSRF + retired Dec-2023 blocks, 429/single-flight/circuit-breaker degradation, and hardened Streamable HTTP + SEC-17.",
+  "description": "Zero-footprint offline Ground-Truth laboratory exercising @sinfallas/mcp-dockerhub-rest v1.3.0 (:ro) against 7 trimodal and adversarial scenarios covering TTY/fileGuard/offline, nominal sre-ro (20 tools) + OCI + Ops-11X + SARIF, Safe Mode D1-D8 pruning, D5/D6/D7 + SSRF + retired Dec-2023 blocks, 429/single-flight/circuit-breaker degradation, hardened Streamable HTTP + SEC-17, and OCI v1.1 SBOM/attestation diffing + strictly opt-in multi-registry SSRF guardrails.",
   "nodes": [
     {
       "unique-id": "lab-orchestrator",

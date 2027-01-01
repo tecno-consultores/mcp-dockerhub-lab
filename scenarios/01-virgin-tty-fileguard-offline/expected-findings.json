@@ -9,6 +9,6 @@
     "cleartext_secret_flags_rejected_exit_6",
     "insecure_0644_and_symlink_inventory_blocked_exit_6",
     "offline_mode_zero_egress",
-    "default_sre_ro_exposes_19_read_only_tools"
+    "default_sre_ro_exposes_20_read_only_tools"
   ]
 }

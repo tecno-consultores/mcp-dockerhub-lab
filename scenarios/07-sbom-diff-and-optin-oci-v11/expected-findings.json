@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "07-sbom-diff-and-optin-oci-v11",
+  "target": "mcp-dockerhub-rest",
+  "mode": "nominal-and-adversarial",
+  "expected_status": "PASS",
+  "assertions": [
+    "default_empty_extra_registries_blocks_ghcr_fail_closed",
+    "untrusted_bearer_realm_blocked_ssrf_fail_closed",
+    "optin_multi_registry_bearer_challenge_and_tag_fallback_pass",
+    "hub_diff_sbom_attestations_dsse_cyclonedx_spdx_and_oversized_cap"
+  ]
+}

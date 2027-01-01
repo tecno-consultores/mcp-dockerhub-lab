@@ -1,6 +1,6 @@
 # mcp-dockerhub-lab
 
-> Zero-Footprint QA-11X Enterprise Ground-Truth laboratory for `@sinfallas/mcp-dockerhub-rest` (`v1.2.0+`, 6 trimodal/adversarial offline scenarios, Rule Zero Docker, Dual-UX JSON `<= 2 KB` PASS / `<= 8 KB` FAIL, 0 ANSI).
+> Zero-Footprint QA-11X Enterprise Ground-Truth laboratory for `@sinfallas/mcp-dockerhub-rest` (`v1.3.0+`, 7 trimodal/adversarial offline scenarios, Rule Zero Docker, Dual-UX JSON `<= 2 KB` PASS / `<= 8 KB` FAIL, 0 ANSI).
 
 - Runner: `./harness/run-lab.sh --json all`
 - Cleanup: `./harness/run-lab.sh --json clean`

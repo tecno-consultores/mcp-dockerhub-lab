@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+### Added
+- **Scenario `07-sbom-diff-and-optin-oci-v11` (Wave 4.2 Ground-Truth):** Added 7th offline Ground-Truth scenario exercising `@sinfallas/mcp-dockerhub-rest v1.3.0` (`REQ-031..REQ-033`) over real loopback HTTP:
+  - Verifies default empty `DOCKERHUB_OCI_EXTRA_REGISTRIES` blocks `registry: 'ghcr.io'` fail-closed (`SSRF_BLOCKED`).
+  - Verifies malicious `WWW-Authenticate: Bearer realm="https://evil.attacker.example/token"` aborts fail-closed (`SSRF_BLOCKED`).
+  - Verifies opt-in GHCR Bearer token challenge/caching and anonymous Zot OCI 1.1 Referrers Tag Schema (`sha256-<hex>`) fallback.
+  - Verifies real MCP `InMemoryTransport` `hub_diff_sbom_attestations` DSSE CycloneDX + SPDX SBOM diffing (`added_packages`, `removed_packages`, `changed_packages`, `signers`) and fail-closed `> 2 MiB` attestation blob `SSRF_BLOCKED` enforcement.
+
+### Changed
+- Aligned Scenarios `01` & `02` (`20` `sre-ro` read-only tools including `hub_diff_sbom_attestations`), `test/harness.test.mjs`, `test/test_spawn-sandbox.bats`, `architecture/mcp-dockerhub-lab.calm.json`, `README.md`, and `llms.txt` to `v1.2.0` (`7/7` offline scenarios targeting `@sinfallas/mcp-dockerhub-rest v1.3.0`).
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
